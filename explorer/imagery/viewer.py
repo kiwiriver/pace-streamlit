@@ -77,11 +77,12 @@ def render_rgb(population, focus, selected, all_products=None, screened=None, pr
         values=values.set_index('product').reindex(all_products['product'].unique()).reset_index()
         values['product']=values['product'].map(lambda p:(product_labels or {}).get(p,p))
         values['screened']=values['screened'].map({True:'Retained',False:'Excluded'}).fillna('Unavailable')
-        cols=['product','reference','satellite','error','chi2','nv_ref','nv_dolp','screened']
+        cols=['product','reference','satellite','error','screened']
         st.dataframe(values[[c for c in cols if c in values]],hide_index=True,use_container_width=True)
         st.caption('All supplied selected-product values for this exact matchup. Excluded values are shown for inspection only.')
-    if any(pd.notna(row.get(c)) for c in ['granule','i','j']):
-        st.caption(' · '.join(f'{c}={row[c]}' for c in ['granule','i','j'] if c in row and pd.notna(row[c])))
+    shared=['granule','i','j','chi2','nv_ref','nv_dolp']
+    if any(pd.notna(row.get(c)) for c in shared):
+        st.caption(' · '.join(f'{c}={row[c]}' for c in shared if c in row and pd.notna(row[c])))
     layers, extents = CONFIG["layers"], CONFIG["extents"]
     a, b = st.columns(2)
     layer = a.selectbox("Imagery", list(layers), format_func=layers.get,
