@@ -20,10 +20,10 @@ def fixture():
     return pd.DataFrame({
         'matchup_id':['m1','m2','m3'],'station':['A','A','B'],'time':['2026-08-01T12:00:00Z','2026-08-02T12:00:00Z','2026-08-03T12:00:00Z'],
         'latitude':[39,39,40],'longitude':[-77,-77,-76],'surface':['land']*3,
-        'aod550_ref':[.2,.3,.4],'aod550_sat':[.3,.4,.5],'aod550_chi2':[1,1,1],
+        'aod550_ref':[.2,.3,.4],'aod550_sat':[.3,.4,.5],'aod550_chi2':[1,4,1],
         'ssa550_ref':[.95,.92,np.nan],'ssa550_sat':[.9,.91,np.nan],'ssa550_chi2':[1,4,np.nan],
         'aaod550_ref':[.01,np.nan,.02],'aaod550_sat':[.03,np.nan,.04],
-        'aaod550_chi2':[np.nan,np.nan,1],'chi2':[2,2,2],
+        'aaod550_chi2':[np.nan,np.nan,1],'chi2':[1,4,1], 'nv_ref':[34,35,36], 'nv_dolp':[20,21,22],
         'aod550_valid_pixel_fraction':[.8,.8,.8],'ssa550_valid_pixel_fraction':[.8,.8,np.nan],
         'aaod550_valid_pixel_fraction':[np.nan,np.nan,.8],
         'i':[0,1,2],'j':[5,6,7],'granule':['PACE.1.nc','PACE.2.nc','PACE.3.nc']}).to_csv(index=False).encode()
@@ -34,7 +34,7 @@ class WideTest(unittest.TestCase):
         self.assertEqual(len(d),7)
         self.assertEqual(products(d),['aod550','ssa550','aaod550'])
         self.assertEqual(d[d.matchup_id.eq('m1')].matchup_uid.nunique(),1)
-        self.assertTrue(pd.isna(d.loc[d.matchup_id.eq('m1')&d['product'].eq('aaod550'),'chi2'].iloc[0]))
+        self.assertEqual(d.loc[d.matchup_id.eq('m1')&d['product'].eq('aaod550'),'chi2'].iloc[0],1)
         d['uid']=d.matchup_uid
         dates=[pd.Timestamp('2026-08-01').date(),pd.Timestamp('2026-08-03').date()]
         frames=screen_products(d,products(d),['land'],dates)
@@ -42,7 +42,7 @@ class WideTest(unittest.TestCase):
         common=screen_products(d,products(d),['land'],dates,common=True)
         self.assertEqual([len(f) for f in common.values()],[1,1,1])
         screened=screen_products(d,products(d),['land'],dates,rules=[('chi2',0,3)],common=True)
-        self.assertEqual([len(f) for f in screened.values()],[0,0,0])
+        self.assertEqual([len(f) for f in screened.values()],[1,1,1])
         ssa_only=screen_products(d,products(d),['land'],dates,product_rules={'ssa550':[('reference',.93,1),('satellite',.89,1)]})
         self.assertEqual([len(f) for f in ssa_only.values()],[3,1,2])
         from plots import scatter
@@ -55,10 +55,23 @@ class WideTest(unittest.TestCase):
         out=matchup_table(pd.concat(frames.values()),products(d))
         self.assertEqual(len(out),3)
         self.assertTrue(pd.isna(out.loc[out.matchup_id.eq('m2'),'aaod550_ref'].iloc[0]))
-        self.assertEqual(out.loc[out.matchup_id.eq('m2'),'ssa550_chi2'].iloc[0],4)
+        self.assertEqual(out.loc[out.matchup_id.eq('m2'),'chi2'].iloc[0],4)
+        self.assertEqual(out.loc[out.matchup_id.eq('m1'),'nv_ref'].iloc[0],34)
+        self.assertEqual(out.loc[out.matchup_id.eq('m1'),'nv_dolp'].iloc[0],20)
+        self.assertEqual(out.loc[out.matchup_id.eq('m1'),'i'].iloc[0],0)
+        self.assertEqual(out.loc[out.matchup_id.eq('m1'),'j'].iloc[0],5)
+        for p in products(d):
+            for key in ('chi2','nv_ref','nv_dolp','i','j'):
+                self.assertNotIn(f'{p}_{key}',out.columns)
         # Reload screened wide CSV without losing product population or diagnostics.
         back=load_upload(out.drop(columns='uid').to_csv(index=False).encode(),'download.csv')
         self.assertEqual(len(back),7)
+
+    def test_conflicting_wide_pixel_diagnostics(self):
+        d=pd.read_csv(io.BytesIO(fixture()))
+        d.loc[0,'ssa550_chi2']=9
+        with self.assertRaisesRegex(ValueError,'Conflicting shared pixel diagnostic chi2'):
+            load_upload(d.to_csv(index=False).encode(),'conflict.csv')
 
     def test_legacy_ambiguous_rows(self):
         d=pd.DataFrame(dict(station=['X']*3,time=['2026-08-01T12:00:00Z']*3,latitude=[1]*3,longitude=[2]*3,

@@ -15,7 +15,7 @@ from locations import add_locations,station_labels,nearest_places
 
 def fixture():
     rows=[]
-    for p,ref,sat,chi in [('aod_550',.2,.3,1.2),('ssa550',.95,.9,2.1),('aaod550',.01,.03,1.8)]:
+    for p,ref,sat,chi in [('aod_550',.2,.3,1.2),('ssa550',.95,.9,1.2),('aaod550',.01,.03,1.2)]:
         rows.append(dict(station='Example',latitude=48.8566,longitude=2.3522,time='2026-08-01T13:00:00Z',
                          product=p,reference=ref,satellite=sat,chi2=chi,nv_ref=34,nv_dolp=20,i=0,j=17,
                          granule='PACE.example.nc',surface='land',valid_pixel_fraction=.8))
@@ -25,7 +25,7 @@ class CombinedTest(unittest.TestCase):
     def test_upload_and_products(self):
         d=load_upload(fixture(),'matchups.csv')
         self.assertEqual(products(d),['aod550','ssa550','aaod550'])
-        self.assertEqual(d.loc[d['product']=='ssa550','chi2'].iloc[0],2.1)
+        self.assertEqual(d.loc[d['product']=='ssa550','chi2'].iloc[0],1.2)
         self.assertEqual(d.i.tolist(),[0,0,0])
         self.assertEqual(d.j.tolist(),[17,17,17])
         self.assertEqual(d.granule.tolist(),['PACE.example.nc']*3)
@@ -36,6 +36,15 @@ class CombinedTest(unittest.TestCase):
         with self.assertRaises(ValueError): load_upload(d.to_csv(index=False).encode(),'bad.csv')
         d=d.iloc[:1].drop(columns='product')
         self.assertEqual(products(load_upload(d.to_csv(index=False).encode(),'my_aot550.csv')),['aod550'])
+
+    def test_shared_long_diagnostics(self):
+        d=pd.read_csv(io.BytesIO(fixture()))
+        d.loc[1,'chi2']=float('nan')
+        out=load_upload(d.to_csv(index=False).encode(),'matchups.csv')
+        self.assertEqual(out.chi2.tolist(),[1.2,1.2,1.2])
+        d.loc[1,'chi2']=9
+        with self.assertRaisesRegex(ValueError,'Conflicting shared pixel diagnostic chi2'):
+            load_upload(d.to_csv(index=False).encode(),'conflict.csv')
 
     def test_offline_locations(self):
         d=load_upload(fixture(),'matchups.csv')

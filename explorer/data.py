@@ -14,6 +14,7 @@ def discover(directory):
 def compact(source, destination):
     df = pd.read_csv(source,dtype={'matchup_id':'string','station':'string'})
     if wide_products(df):
+        df=normalize_wide_diagnostics(df)
         keep=[c for c in df if c in REQUIRED+OPTIONAL or c in wide_columns(df)]
         df[keep].to_csv(destination,index=False); return
     missing = set(REQUIRED)-set(df)
@@ -39,10 +40,11 @@ def products(d):
     order = list(PRODUCT_LABELS)
     return sorted(d['product'].unique(),key=lambda p:(order.index(p) if p in order else len(order),p))
 
-# Wide CSV: one row per matchup, with product-specific measurements and diagnostics.
+# Wide CSV: one row per matchup, with shared retrieval diagnostics and product-specific measurements.
 META=['station','latitude','longitude','time','surface','matchup_id','experiment','i','j','granule','city','country']
-DIAGNOSTICS=['valid_pixel_fraction','n_pixels','n_pixels_available','n_reference','meets_requirement','chi2','nv_ref','nv_dolp','actual_wavelength_nm','reference_wavelength_nm']
-SUFFIXES={'ref':'reference','sat':'satellite','reference':'reference','satellite':'satellite',**{k:k for k in DIAGNOSTICS}}
+SHARED_DIAGNOSTICS=['chi2','nv_ref','nv_dolp']
+DIAGNOSTICS=['valid_pixel_fraction','n_pixels','n_pixels_available','n_reference','meets_requirement','actual_wavelength_nm','reference_wavelength_nm']
+SUFFIXES={'ref':'reference','sat':'satellite','reference':'reference','satellite':'satellite',**{k:k for k in DIAGNOSTICS+SHARED_DIAGNOSTICS}}
 
 def wide_columns(d):
     result={}
@@ -63,9 +65,36 @@ def wide_products(d):
             raise ValueError(f'{p} requires both reference and satellite columns.')
     return [p for p,fields in pairs.items() if {'reference','satellite'}<=fields]
 
-def expand_wide(d):
+def normalize_wide_diagnostics(d):
+    """Coalesce legacy prefixed diagnostics; reject contradictory pixel values."""
+    d=d.copy()
     cols=wide_columns(d)
+    for key in SHARED_DIAGNOSTICS:
+        aliases=[c for c,(_,field) in cols.items() if field==key]
+        candidates=([key] if key in d else [])+aliases
+        if not candidates: continue
+        values=d[candidates].apply(pd.to_numeric,errors='coerce').replace([np.inf,-np.inf],np.nan)
+        if values.nunique(axis=1,dropna=True).gt(1).any():
+            raise ValueError(f'Conflicting shared pixel diagnostic {key} in wide CSV.')
+        d[key]=values.bfill(axis=1).iloc[:,0]
+        d=d.drop(columns=aliases)
+    return d
+
+def normalize_linked_diagnostics(d, group_key):
+    """Fill missing shared values within exact linked matchups, never average."""
+    d=d.copy()
+    for key in SHARED_DIAGNOSTICS:
+        if key not in d: continue
+        group=d.groupby(group_key,sort=False,dropna=False)[key]
+        if group.nunique(dropna=True).gt(1).any():
+            raise ValueError(f'Conflicting shared pixel diagnostic {key} for linked matchup.')
+        d[key]=group.transform('first')
+    return d
+
+def expand_wide(d):
     if not wide_products(d): return d
+    d=normalize_wide_diagnostics(d)
+    cols=wide_columns(d)
     if 'reference' in d or 'satellite' in d:
         raise ValueError('Use either wide product columns or long reference/satellite columns, not both.')
     base=d.drop(columns=list(cols)).copy()
@@ -126,7 +155,8 @@ def screen_products(d, selected, surfaces, dates, coverage=0, rules=None, common
 def matchup_table(rows, selected):
     """One row per linked observation, preserving product-level values/quality."""
     if rows.empty: return pd.DataFrame(columns=['uid',*META])
-    shared=[c for c in META+['station_label','location_inferred','reference_aod550'] if c in rows]
+    rows=normalize_linked_diagnostics(rows,'uid')
+    shared=[c for c in META+SHARED_DIAGNOSTICS+['station_label','location_inferred','reference_aod550'] if c in rows]
     base=rows.groupby('uid',sort=False)[shared].first()
     for p in selected:
         f=rows.loc[rows['product'].eq(p)].set_index('uid')
@@ -173,7 +203,7 @@ def load(path, name=None):
         d['coverage']=d.coverage.fillna(100*d.n_pixels/d.n_pixels_available.where(d.n_pixels_available>0))
     d['coverage']=d.coverage.where(d.coverage.between(0,100))
     d['error']=d.satellite-d.reference
-    return assign_matchup_ids(d)
+    return normalize_linked_diagnostics(assign_matchup_ids(d),'matchup_uid')
 
 def screen(d, surfaces, dates, coverage=0, rules=None):
     start,end=(pd.Timestamp(x,tz='UTC') for x in dates)

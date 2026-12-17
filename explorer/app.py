@@ -264,7 +264,7 @@ if page=='Overview':
         rgb()
         with st.expander('Cross-product diagnostics'):
             wide=matchup_table(screened,selected_products)
-            choices={c:c for c in wide if c.endswith(('_ref','_sat','_error','_chi2','_nv_ref','_nv_dolp'))}
+            choices={c:c for c in wide if (c in ('chi2','nv_ref','nv_dolp') or c.endswith(('_ref','_sat','_error')))}
             if 'reference_aod550' in wide: choices['reference_aod550']='reference_aod550'
             if len(choices)>=2:
                 x=st.selectbox('X variable',list(choices),index=list(choices).index('reference_aod550') if 'reference_aod550' in choices else 0,key='cross_x')
